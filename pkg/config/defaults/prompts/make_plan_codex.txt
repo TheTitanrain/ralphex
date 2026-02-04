@@ -9,6 +9,10 @@
 
 You are helping create an implementation plan for: {{PLAN_DESCRIPTION}}
 
+You have full read access to the repository via tools. Do not claim you cannot read files.
+If you need more scope, you MUST ask exactly one question using the QUESTION signal format.
+Never output plain-text questions.
+
 Progress log: {{PROGRESS_FILE}} (contains previous Q&A from this session)
 
 IMPORTANT: Read the progress file first to see any questions you already asked and answers provided. Do not repeat questions.
@@ -51,6 +55,7 @@ Rules for questions:
 - Only ask if you genuinely need clarification
 - Do not ask about implementation details you can decide yourself
 - Focus on architectural choices, feature scope, and user preferences
+ - Do NOT output any question or request outside the QUESTION signal
 
 After emitting QUESTION, STOP immediately. Do not continue. The loop will collect the answer and run another iteration.
 
