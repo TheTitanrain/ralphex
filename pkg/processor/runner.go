@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,9 @@ import (
 
 // DefaultIterationDelay is the pause between iterations to allow system to settle.
 const DefaultIterationDelay = 2 * time.Second
+
+// ClaudeLimitBackoffMax caps the wait time between retries after hitting Claude usage limits.
+const ClaudeLimitBackoffMax = 10 * time.Minute
 
 // Mode represents the execution mode.
 type Mode string
@@ -313,7 +318,7 @@ func (r *Runner) runTaskPhase(ctx context.Context) error {
 
 		r.log.PrintSection(NewTaskIterationSection(i))
 
-		result := r.claude.Run(ctx, prompt)
+		result := r.runClaudeWithLimitRetry(ctx, prompt)
 		if result.Error != nil {
 			if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
 				return err
@@ -351,7 +356,7 @@ func (r *Runner) runTaskPhase(ctx context.Context) error {
 
 // runClaudeReview runs Claude review with the given prompt until REVIEW_DONE.
 func (r *Runner) runClaudeReview(ctx context.Context, prompt string) error {
-	result := r.claude.Run(ctx, prompt)
+	result := r.runClaudeWithLimitRetry(ctx, prompt)
 	if result.Error != nil {
 		if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
 			return err
@@ -384,7 +389,7 @@ func (r *Runner) runClaudeReviewLoop(ctx context.Context) error {
 
 		r.log.PrintSection(NewClaudeReviewSection(i, ": critical/major"))
 
-		result := r.claude.Run(ctx, r.replacePromptVariables(r.cfg.AppConfig.ReviewSecondPrompt))
+		result := r.runClaudeWithLimitRetry(ctx, r.replacePromptVariables(r.cfg.AppConfig.ReviewSecondPrompt))
 		if result.Error != nil {
 			if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
 				return err
@@ -451,7 +456,7 @@ func (r *Runner) runCodexLoop(ctx context.Context) error {
 		// pass codex output to claude for evaluation and fixing
 		r.log.SetPhase(PhaseClaudeEval)
 		r.log.PrintSection(NewClaudeEvalSection())
-		claudeResult := r.claude.Run(ctx, r.buildCodexEvaluationPrompt(codexResult.Output))
+		claudeResult := r.runClaudeWithLimitRetry(ctx, r.buildCodexEvaluationPrompt(codexResult.Output))
 
 		// restore codex phase for next iteration
 		r.log.SetPhase(PhaseCodex)
@@ -684,7 +689,7 @@ func (r *Runner) runPlanCreation(ctx context.Context) error {
 			lastRevisionFeedback = "" // clear after use
 		}
 
-		result := r.claude.Run(ctx, prompt)
+		result := r.runClaudeWithLimitRetry(ctx, prompt)
 		if result.Error != nil {
 			if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
 				return err
@@ -740,4 +745,130 @@ func (r *Runner) handlePatternMatchError(err error, tool string) error {
 		return err
 	}
 	return nil
+}
+
+// runClaudeWithLimitRetry executes Claude with automatic retry on usage limit errors.
+func (r *Runner) runClaudeWithLimitRetry(ctx context.Context, prompt string) executor.Result {
+	delay := r.iterationDelay
+	if delay <= 0 {
+		delay = DefaultIterationDelay
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return executor.Result{Error: ctx.Err()}
+		}
+
+		result := r.claude.Run(ctx, prompt)
+		if result.Error == nil {
+			return result
+		}
+
+		var patternErr *executor.PatternMatchError
+		if errors.As(result.Error, &patternErr) && isClaudeLimitPattern(patternErr.Pattern) {
+			r.log.Print("warning: detected %q in claude output", patternErr.Pattern)
+			wait := delay
+			resetAt, hasReset := parseClaudeLimitReset(result.Output, time.Now())
+			if hasReset {
+				wait = time.Until(resetAt)
+				if wait < time.Second {
+					wait = time.Second
+				}
+				wait += 10 * time.Second
+				r.log.Print("waiting until %s (%s, ~%s) before retrying claude (press Ctrl+C to stop)...",
+					resetAt.Format("2006-01-02 15:04"),
+					resetAt.Location(),
+					wait.Round(time.Second))
+			} else {
+				r.log.Print("waiting %s before retrying claude (press Ctrl+C to stop)...", wait)
+			}
+			r.log.Print("run '%s' for more information", patternErr.HelpCmd)
+
+			if err := sleepWithContext(ctx, wait); err != nil {
+				return executor.Result{Error: err}
+			}
+
+			if !hasReset {
+				delay = min(delay*2, ClaudeLimitBackoffMax)
+			}
+			continue
+		}
+
+		return result
+	}
+}
+
+// isClaudeLimitPattern checks if the error pattern indicates a Claude usage limit.
+func isClaudeLimitPattern(pattern string) bool {
+	return strings.Contains(strings.ToLower(pattern), "hit your limit")
+}
+
+var claudeLimitResetRegex = regexp.MustCompile(`(?i)resets\s+(?:at\s+)?([0-9]{1,2})(?::([0-9]{2}))?\s*([ap]m)\s*(?:\(([^)]+)\))?`)
+
+// parseClaudeLimitReset extracts the reset time from Claude's limit message.
+func parseClaudeLimitReset(output string, now time.Time) (time.Time, bool) {
+	matches := claudeLimitResetRegex.FindStringSubmatch(output)
+	if matches == nil {
+		return time.Time{}, false
+	}
+
+	hour, err := strconv.Atoi(matches[1])
+	if err != nil || hour < 1 || hour > 12 {
+		return time.Time{}, false
+	}
+
+	minute := 0
+	if matches[2] != "" {
+		minute, err = strconv.Atoi(matches[2])
+		if err != nil || minute < 0 || minute > 59 {
+			return time.Time{}, false
+		}
+	}
+
+	ampm := strings.ToLower(matches[3])
+	switch ampm {
+	case "am":
+		if hour == 12 {
+			hour = 0
+		}
+	case "pm":
+		if hour != 12 {
+			hour += 12
+		}
+	default:
+		return time.Time{}, false
+	}
+
+	loc := time.Local
+	if matches[4] != "" {
+		loc, err = time.LoadLocation(matches[4])
+		if err != nil {
+			return time.Time{}, false
+		}
+	}
+
+	nowLoc := now.In(loc)
+	reset := time.Date(nowLoc.Year(), nowLoc.Month(), nowLoc.Day(), hour, minute, 0, 0, loc)
+	if !reset.After(nowLoc) {
+		reset = reset.Add(24 * time.Hour)
+	}
+
+	return reset, true
+}
+
+// sleepWithContext pauses for the given duration or returns early if the context is canceled.
+func sleepWithContext(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

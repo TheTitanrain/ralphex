@@ -829,36 +829,27 @@ func TestRunner_New_CodexNotInstalled_AutoDisables(t *testing.T) {
 func TestRunner_ErrorPatternMatch_ClaudeInTaskPhase(t *testing.T) {
 	tmpDir := t.TempDir()
 	planFile := filepath.Join(tmpDir, "plan.md")
-	require.NoError(t, os.WriteFile(planFile, []byte("# Plan\n- [ ] Task 1"), 0o600))
+	require.NoError(t, os.WriteFile(planFile, []byte("# Plan\n- [x] Task 1"), 0o600))
 
 	log := newMockLogger("progress.txt")
 	claude := newMockExecutor([]executor.Result{
 		{Output: "You've hit your limit", Error: &executor.PatternMatchError{Pattern: "You've hit your limit", HelpCmd: "claude /usage"}},
+		{Output: "task done", Signal: processor.SignalCompleted},
 	})
 	codex := newMockExecutor(nil)
 
-	cfg := processor.Config{Mode: processor.ModeFull, PlanFile: planFile, MaxIterations: 10, AppConfig: testAppConfig(t)}
+	cfg := processor.Config{
+		Mode:             processor.ModeFull,
+		PlanFile:         planFile,
+		MaxIterations:    10,
+		IterationDelayMs: 1,
+		AppConfig:        testAppConfig(t),
+	}
 	r := processor.NewWithExecutors(cfg, log, claude, codex)
 	err := r.Run(context.Background())
 
-	require.Error(t, err)
-	var patternErr *executor.PatternMatchError
-	require.ErrorAs(t, err, &patternErr)
-	assert.Equal(t, "You've hit your limit", patternErr.Pattern)
-	assert.Equal(t, "claude /usage", patternErr.HelpCmd)
-
-	// verify logging
-	var foundErrorLog, foundHelpLog bool
-	for _, call := range log.PrintCalls() {
-		if strings.Contains(call.Format, "error: detected") && strings.Contains(call.Format, "%s output") {
-			foundErrorLog = true
-		}
-		if strings.Contains(call.Format, "for more information") {
-			foundHelpLog = true
-		}
-	}
-	assert.True(t, foundErrorLog, "should log error message with detected pattern")
-	assert.True(t, foundHelpLog, "should log help command")
+	require.NoError(t, err)
+	assert.Len(t, claude.RunCalls(), 2)
 }
 
 func TestRunner_ErrorPatternMatch_CodexInReviewPhase(t *testing.T) {
