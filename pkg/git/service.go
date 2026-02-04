@@ -1,10 +1,13 @@
 package git
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/umputun/ralphex/pkg/plan"
 )
@@ -91,6 +94,21 @@ func (s *Service) CreateBranchForPlan(planFile string) error {
 		return fmt.Errorf("check uncommitted files: %w", err)
 	}
 
+	// check if plan file needs to be committed (untracked, modified, or staged)
+	planHasChanges, err := s.repo.FileHasChanges(planFile)
+	if err != nil {
+		return fmt.Errorf("check plan file status: %w", err)
+	}
+
+	// go-git can report false positives on some platforms (e.g., line ending normalization).
+	// If it reports changes, verify using git CLI and trust that result when available.
+	if hasOtherChanges || planHasChanges {
+		if cliOther, cliPlan, cliErr := s.gitStatusHasChanges(planFile); cliErr == nil {
+			hasOtherChanges = cliOther
+			planHasChanges = cliPlan
+		}
+	}
+
 	if hasOtherChanges {
 		// other files have uncommitted changes - show helpful error
 		return fmt.Errorf("cannot create branch %q: worktree has uncommitted changes\n\n"+
@@ -100,12 +118,6 @@ func (s *Service) CreateBranchForPlan(planFile string) error {
 			"  git commit -am \"wip\"                       # commit changes first\n"+
 			"  ralphex --review                           # skip branch creation (review-only mode)",
 			branchName, currentBranch, planFile)
-	}
-
-	// check if plan file needs to be committed (untracked, modified, or staged)
-	planHasChanges, err := s.repo.FileHasChanges(planFile)
-	if err != nil {
-		return fmt.Errorf("check plan file status: %w", err)
 	}
 
 	// create or switch to branch
@@ -133,6 +145,48 @@ func (s *Service) CreateBranchForPlan(planFile string) error {
 	}
 
 	return nil
+}
+
+// gitStatusHasChanges uses git CLI status to detect changes.
+// Returns (hasOtherChanges, planHasChanges). If git CLI fails, returns error.
+func (s *Service) gitStatusHasChanges(planFile string) (bool, bool, error) {
+	relPlan, err := s.repo.normalizeToRelative(planFile)
+	if err != nil {
+		return false, false, err
+	}
+	relPlan = filepath.ToSlash(relPlan)
+
+	cmd := exec.Command("git", "-C", s.repo.Root(), "status", "--porcelain=v1", "-z") //nolint:gosec // repo root from user
+	out, err := cmd.Output()
+	if err != nil {
+		return false, false, err
+	}
+	if len(out) == 0 {
+		return false, false, nil
+	}
+
+	hasOther := false
+	planHas := false
+	entries := bytes.Split(out, []byte{0})
+	for _, entry := range entries {
+		if len(entry) < 4 { // need "XY " + path
+			continue
+		}
+		line := string(entry)
+		path := strings.TrimSpace(line[3:])
+		if strings.Contains(path, " -> ") {
+			parts := strings.Split(path, " -> ")
+			path = parts[len(parts)-1]
+		}
+		path = filepath.ToSlash(path)
+		if path == relPlan {
+			planHas = true
+			continue
+		}
+		hasOther = true
+	}
+
+	return hasOther, planHas, nil
 }
 
 // MovePlanToCompleted moves a plan file to the completed/ subdirectory and commits.
