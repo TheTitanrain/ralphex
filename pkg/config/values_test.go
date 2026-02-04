@@ -22,6 +22,8 @@ func TestValuesLoader_Load_EmbeddedOnly(t *testing.T) {
 	// all values should come from embedded defaults
 	assert.Equal(t, "claude", values.ClaudeCommand)
 	assert.Equal(t, "--dangerously-skip-permissions --output-format stream-json --verbose", values.ClaudeArgs)
+	assert.Equal(t, "claude", values.TaskExecutor)
+	assert.Equal(t, "claude", values.PlanExecutor)
 	assert.True(t, values.CodexEnabled)
 	assert.True(t, values.CodexEnabledSet)
 	assert.Equal(t, "codex", values.CodexCommand)
@@ -29,6 +31,8 @@ func TestValuesLoader_Load_EmbeddedOnly(t *testing.T) {
 	assert.Equal(t, "xhigh", values.CodexReasoningEffort)
 	assert.Equal(t, 3600000, values.CodexTimeoutMs)
 	assert.Equal(t, "read-only", values.CodexSandbox)
+	assert.False(t, values.CodexFullAuto)
+	assert.True(t, values.CodexFullAutoSet)
 	assert.Equal(t, 2000, values.IterationDelayMs)
 	assert.Equal(t, 1, values.TaskRetryCount)
 	assert.True(t, values.TaskRetryCountSet)
@@ -127,6 +131,7 @@ func TestValuesLoader_Load_InvalidConfig(t *testing.T) {
 		{name: "invalid iteration_delay_ms", config: "iteration_delay_ms = not_a_number", errPart: "iteration_delay_ms"},
 		{name: "invalid codex_timeout_ms", config: "codex_timeout_ms = abc", errPart: "codex_timeout_ms"},
 		{name: "invalid codex_enabled", config: "codex_enabled = maybe", errPart: "codex_enabled"},
+		{name: "invalid codex_full_auto", config: "codex_full_auto = maybe", errPart: "codex_full_auto"},
 		{name: "negative task_retry_count", config: "task_retry_count = -1", errPart: "task_retry_count"},
 		{name: "negative codex_timeout_ms", config: "codex_timeout_ms = -100", errPart: "codex_timeout_ms"},
 		{name: "negative iteration_delay_ms", config: "iteration_delay_ms = -50", errPart: "iteration_delay_ms"},
@@ -259,12 +264,15 @@ func TestValuesLoader_Load_AllValuesFromUserConfig(t *testing.T) {
 	configContent := `
 claude_command = /custom/claude
 claude_args = --custom
+task_executor = codex
+plan_executor = codex
 codex_enabled = false
 codex_command = /custom/codex
 codex_model = custom-model
 codex_reasoning_effort = low
 codex_timeout_ms = 1000
 codex_sandbox = none
+codex_full_auto = true
 iteration_delay_ms = 500
 task_retry_count = 5
 plans_dir = my/plans
@@ -277,6 +285,8 @@ plans_dir = my/plans
 
 	assert.Equal(t, "/custom/claude", values.ClaudeCommand)
 	assert.Equal(t, "--custom", values.ClaudeArgs)
+	assert.Equal(t, "codex", values.TaskExecutor)
+	assert.Equal(t, "codex", values.PlanExecutor)
 	assert.False(t, values.CodexEnabled)
 	assert.True(t, values.CodexEnabledSet)
 	assert.Equal(t, "/custom/codex", values.CodexCommand)
@@ -284,6 +294,8 @@ plans_dir = my/plans
 	assert.Equal(t, "low", values.CodexReasoningEffort)
 	assert.Equal(t, 1000, values.CodexTimeoutMs)
 	assert.Equal(t, "none", values.CodexSandbox)
+	assert.True(t, values.CodexFullAuto)
+	assert.True(t, values.CodexFullAutoSet)
 	assert.Equal(t, 500, values.IterationDelayMs)
 	assert.Equal(t, 5, values.TaskRetryCount)
 	assert.True(t, values.TaskRetryCountSet)
@@ -327,6 +339,8 @@ func TestValues_mergeFrom(t *testing.T) {
 			CodexEnabledSet:     true,
 			CodexTimeoutMs:      3600000,
 			CodexTimeoutMsSet:   true,
+			CodexFullAuto:       true,
+			CodexFullAutoSet:    true,
 			IterationDelayMs:    2000,
 			IterationDelayMsSet: true,
 			TaskRetryCount:      5,
@@ -337,6 +351,8 @@ func TestValues_mergeFrom(t *testing.T) {
 			CodexEnabledSet:     true,
 			CodexTimeoutMs:      0,
 			CodexTimeoutMsSet:   true,
+			CodexFullAuto:       false,
+			CodexFullAutoSet:    true,
 			IterationDelayMs:    0,
 			IterationDelayMsSet: true,
 			TaskRetryCount:      0,
@@ -346,6 +362,7 @@ func TestValues_mergeFrom(t *testing.T) {
 
 		assert.False(t, dst.CodexEnabled)
 		assert.Equal(t, 0, dst.CodexTimeoutMs)
+		assert.False(t, dst.CodexFullAuto)
 		assert.Equal(t, 0, dst.IterationDelayMs)
 		assert.Equal(t, 0, dst.TaskRetryCount)
 	})
@@ -356,6 +373,8 @@ func TestValues_mergeFrom(t *testing.T) {
 			CodexEnabledSet:     true,
 			CodexTimeoutMs:      3600000,
 			CodexTimeoutMsSet:   true,
+			CodexFullAuto:       true,
+			CodexFullAutoSet:    true,
 			IterationDelayMs:    2000,
 			IterationDelayMsSet: true,
 			TaskRetryCount:      5,
@@ -366,6 +385,8 @@ func TestValues_mergeFrom(t *testing.T) {
 			CodexEnabledSet:     false, // not explicitly set
 			CodexTimeoutMs:      0,
 			CodexTimeoutMsSet:   false, // not explicitly set
+			CodexFullAuto:       false,
+			CodexFullAutoSet:    false, // not explicitly set
 			IterationDelayMs:    0,
 			IterationDelayMsSet: false, // not explicitly set
 			TaskRetryCount:      0,
@@ -375,6 +396,7 @@ func TestValues_mergeFrom(t *testing.T) {
 
 		assert.True(t, dst.CodexEnabled)
 		assert.Equal(t, 3600000, dst.CodexTimeoutMs)
+		assert.True(t, dst.CodexFullAuto)
 		assert.Equal(t, 2000, dst.IterationDelayMs)
 		assert.Equal(t, 5, dst.TaskRetryCount)
 	})
@@ -387,12 +409,15 @@ func TestValuesLoader_parseValuesFromBytes(t *testing.T) {
 		data := []byte(`
 claude_command = /custom/claude
 claude_args = --custom-arg
+task_executor = codex
+plan_executor = codex
 codex_enabled = false
 codex_command = /custom/codex
 codex_model = gpt-5
 codex_reasoning_effort = high
 codex_timeout_ms = 7200000
 codex_sandbox = none
+codex_full_auto = true
 iteration_delay_ms = 5000
 task_retry_count = 3
 plans_dir = custom/plans
@@ -402,6 +427,8 @@ plans_dir = custom/plans
 
 		assert.Equal(t, "/custom/claude", values.ClaudeCommand)
 		assert.Equal(t, "--custom-arg", values.ClaudeArgs)
+		assert.Equal(t, "codex", values.TaskExecutor)
+		assert.Equal(t, "codex", values.PlanExecutor)
 		assert.False(t, values.CodexEnabled)
 		assert.True(t, values.CodexEnabledSet)
 		assert.Equal(t, "/custom/codex", values.CodexCommand)
@@ -409,6 +436,8 @@ plans_dir = custom/plans
 		assert.Equal(t, "high", values.CodexReasoningEffort)
 		assert.Equal(t, 7200000, values.CodexTimeoutMs)
 		assert.Equal(t, "none", values.CodexSandbox)
+		assert.True(t, values.CodexFullAuto)
+		assert.True(t, values.CodexFullAutoSet)
 		assert.Equal(t, 5000, values.IterationDelayMs)
 		assert.Equal(t, 3, values.TaskRetryCount)
 		assert.True(t, values.TaskRetryCountSet)

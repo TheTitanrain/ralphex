@@ -144,7 +144,10 @@ func (r *Runner) buildCodexEvaluationPrompt(codexOutput string) string {
 // uses the make_plan prompt loaded from config (either user-provided or embedded default).
 // replaces {{PLAN_DESCRIPTION}} plus all base variables.
 func (r *Runner) buildPlanPrompt() string {
-	prompt := r.cfg.AppConfig.MakePlanPrompt
+	prompt := r.cfg.AppConfig.MakePlanClaude
+	if r.planExecName == executorCodex {
+		prompt = r.cfg.AppConfig.MakePlanCodex
+	}
 	prompt = strings.ReplaceAll(prompt, "{{PLAN_DESCRIPTION}}", r.cfg.PlanDescription)
 	return r.replaceBaseVariables(prompt)
 }

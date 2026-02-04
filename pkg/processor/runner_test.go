@@ -852,6 +852,48 @@ func TestRunner_ErrorPatternMatch_ClaudeInTaskPhase(t *testing.T) {
 	assert.Len(t, claude.RunCalls(), 2)
 }
 
+func TestRunner_RunPlan_FallbackDraftWithoutSignal(t *testing.T) {
+	log := newMockLogger("progress-plan.txt")
+	output := "Here is a draft plan.\n\n" +
+		"```markdown\n" +
+		"# Plan: Update README\n\n" +
+		"## Overview\n" +
+		"Update README.\n" +
+		"```\n"
+
+	claude := newMockExecutor([]executor.Result{
+		{Output: output},
+	})
+	codex := newMockExecutor(nil)
+	inputCollector := newMockInputCollectorWithDraftReview(nil, []struct {
+		action   string
+		feedback string
+		err      error
+	}{
+		{action: "accept", feedback: "", err: nil},
+	})
+
+	appCfg := testAppConfig(t)
+	appCfg.PlanExecutor = "codex"
+	appCfg.CodexFullAuto = true
+	appCfg.CodexSandbox = "workspace-write"
+	appCfg.PlansDir = t.TempDir()
+
+	cfg := processor.Config{
+		Mode:             processor.ModePlan,
+		PlanDescription:  "update readme",
+		MaxIterations:    50,
+		IterationDelayMs: 1,
+		AppConfig:        appCfg,
+	}
+	r := processor.NewWithExecutors(cfg, log, claude, codex)
+	r.SetInputCollector(inputCollector)
+	err := r.Run(context.Background())
+
+	require.NoError(t, err)
+	assert.Len(t, inputCollector.AskDraftReviewCalls(), 1)
+}
+
 func TestRunner_ErrorPatternMatch_CodexInReviewPhase(t *testing.T) {
 	log := newMockLogger("progress.txt")
 	claude := newMockExecutor([]executor.Result{

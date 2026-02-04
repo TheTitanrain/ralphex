@@ -601,7 +601,7 @@ func TestRunner_buildPlanPrompt(t *testing.T) {
 
 	t.Run("custom prompt", func(t *testing.T) {
 		appCfg := &config.Config{
-			MakePlanPrompt: "Create plan for: {{PLAN_DESCRIPTION}}\nLog: {{PROGRESS_FILE}}",
+			MakePlanClaude: "Create plan for: {{PLAN_DESCRIPTION}}\nLog: {{PROGRESS_FILE}}",
 		}
 		r := &Runner{cfg: Config{
 			PlanDescription: "custom feature",
@@ -612,5 +612,22 @@ func TestRunner_buildPlanPrompt(t *testing.T) {
 		prompt := r.buildPlanPrompt()
 
 		assert.Equal(t, "Create plan for: custom feature\nLog: custom-progress.txt", prompt)
+	})
+
+	t.Run("codex plan prompt", func(t *testing.T) {
+		appCfg := &config.Config{
+			MakePlanClaude: "Claude: {{PLAN_DESCRIPTION}}",
+			MakePlanCodex:  "Codex: {{PLAN_DESCRIPTION}}",
+		}
+		r := &Runner{cfg: Config{
+			PlanDescription: "codex plan",
+			ProgressPath:    "progress.txt",
+			AppConfig:       appCfg,
+		}, log: newMockLogger("")}
+		r.planExecName = executorCodex
+
+		prompt := r.buildPlanPrompt()
+
+		assert.Equal(t, "Codex: codex plan", prompt)
 	})
 }

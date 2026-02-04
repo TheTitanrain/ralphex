@@ -32,6 +32,8 @@ func Test_defaultsFS_PromptFiles(t *testing.T) {
 		{file: "defaults/prompts/review_first.txt", contains: []string{"{{GOAL}}", "{{PROGRESS_FILE}}", "RALPHEX:REVIEW_DONE", "{{agent:quality}}", "{{agent:testing}}"}},
 		{file: "defaults/prompts/review_second.txt", contains: []string{"{{GOAL}}", "{{PROGRESS_FILE}}", "RALPHEX:REVIEW_DONE", "{{agent:quality}}", "{{agent:implementation}}"}},
 		{file: "defaults/prompts/codex.txt", contains: []string{"{{CODEX_OUTPUT}}", "RALPHEX:CODEX_REVIEW_DONE", "GPT-5.2"}},
+		{file: "defaults/prompts/make_plan_claude.txt", contains: []string{"{{PLAN_DESCRIPTION}}", "RALPHEX:PLAN_READY"}},
+		{file: "defaults/prompts/make_plan_codex.txt", contains: []string{"{{PLAN_DESCRIPTION}}", "RALPHEX:PLAN_READY"}},
 	}
 
 	for _, tc := range testCases {
@@ -55,6 +57,9 @@ func Test_defaultsFS_AllFilesPresent(t *testing.T) {
 		"defaults/prompts/review_first.txt",
 		"defaults/prompts/review_second.txt",
 		"defaults/prompts/codex.txt",
+		"defaults/prompts/make_plan.txt",
+		"defaults/prompts/make_plan_claude.txt",
+		"defaults/prompts/make_plan_codex.txt",
 	}
 
 	for _, file := range expectedFiles {
@@ -115,6 +120,8 @@ func TestLoad_PopulatesAllFields(t *testing.T) {
 	// should have config values from defaults
 	assert.NotEmpty(t, cfg.ClaudeCommand)
 	assert.NotEmpty(t, cfg.ClaudeArgs)
+	assert.NotEmpty(t, cfg.TaskExecutor)
+	assert.NotEmpty(t, cfg.PlanExecutor)
 	assert.NotEmpty(t, cfg.CodexCommand)
 
 	// should have prompts loaded
@@ -193,6 +200,8 @@ func TestLoad_PartialConfig(t *testing.T) {
 	// missing values filled from embedded defaults
 	assert.Equal(t, "claude", cfg.ClaudeCommand)
 	assert.Equal(t, "--dangerously-skip-permissions --output-format stream-json --verbose", cfg.ClaudeArgs)
+	assert.Equal(t, "claude", cfg.TaskExecutor)
+	assert.Equal(t, "claude", cfg.PlanExecutor)
 	assert.Equal(t, "codex", cfg.CodexCommand)
 	assert.Equal(t, "gpt-5.2-codex", cfg.CodexModel)
 	assert.Equal(t, "xhigh", cfg.CodexReasoningEffort)
@@ -219,10 +228,13 @@ func TestLoad_EmptyConfig(t *testing.T) {
 	// all values should come from embedded defaults
 	assert.Equal(t, "claude", cfg.ClaudeCommand)
 	assert.Equal(t, "--dangerously-skip-permissions --output-format stream-json --verbose", cfg.ClaudeArgs)
+	assert.Equal(t, "claude", cfg.TaskExecutor)
+	assert.Equal(t, "claude", cfg.PlanExecutor)
 	assert.Equal(t, "codex", cfg.CodexCommand)
 	assert.Equal(t, "gpt-5.2-codex", cfg.CodexModel)
 	assert.Equal(t, "xhigh", cfg.CodexReasoningEffort)
 	assert.Equal(t, "read-only", cfg.CodexSandbox)
+	assert.False(t, cfg.CodexFullAuto)
 	assert.Equal(t, "docs/plans", cfg.PlansDir)
 	assert.Equal(t, 2000, cfg.IterationDelayMs)
 	assert.Equal(t, 3600000, cfg.CodexTimeoutMs)
@@ -279,12 +291,15 @@ func TestLoad_AllUserValues(t *testing.T) {
 	configContent := `
 claude_command = /custom/claude
 claude_args = --custom
+task_executor = codex
+plan_executor = codex
 codex_enabled = false
 codex_command = /custom/codex
 codex_model = custom-model
 codex_reasoning_effort = low
 codex_timeout_ms = 1000
 codex_sandbox = none
+codex_full_auto = true
 iteration_delay_ms = 500
 task_retry_count = 5
 plans_dir = my/plans
@@ -297,12 +312,15 @@ plans_dir = my/plans
 	// all values should be user-specified, not defaults
 	assert.Equal(t, "/custom/claude", cfg.ClaudeCommand)
 	assert.Equal(t, "--custom", cfg.ClaudeArgs)
+	assert.Equal(t, "codex", cfg.TaskExecutor)
+	assert.Equal(t, "codex", cfg.PlanExecutor)
 	assert.False(t, cfg.CodexEnabled)
 	assert.Equal(t, "/custom/codex", cfg.CodexCommand)
 	assert.Equal(t, "custom-model", cfg.CodexModel)
 	assert.Equal(t, "low", cfg.CodexReasoningEffort)
 	assert.Equal(t, 1000, cfg.CodexTimeoutMs)
 	assert.Equal(t, "none", cfg.CodexSandbox)
+	assert.True(t, cfg.CodexFullAuto)
 	assert.Equal(t, 500, cfg.IterationDelayMs)
 	assert.Equal(t, 5, cfg.TaskRetryCount)
 	assert.Equal(t, "my/plans", cfg.PlansDir)

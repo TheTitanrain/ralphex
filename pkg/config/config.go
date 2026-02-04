@@ -17,7 +17,9 @@ const (
 	reviewFirstPromptFile  = "review_first.txt"
 	reviewSecondPromptFile = "review_second.txt"
 	codexPromptFile        = "codex.txt"
-	makePlanPromptFile     = "make_plan.txt"
+	makePlanPromptFile     = "make_plan.txt" // legacy fallback
+	makePlanClaudeFile     = "make_plan_claude.txt"
+	makePlanCodexFile      = "make_plan_codex.txt"
 )
 
 // Config holds all configuration settings for ralphex.
@@ -34,6 +36,9 @@ type Config struct {
 	ClaudeCommand string `json:"claude_command"`
 	ClaudeArgs    string `json:"claude_args"`
 
+	TaskExecutor string `json:"task_executor"`
+	PlanExecutor string `json:"plan_executor"`
+
 	CodexEnabled         bool   `json:"codex_enabled"`
 	CodexEnabledSet      bool   `json:"-"` // tracks if codex_enabled was explicitly set in config
 	CodexCommand         string `json:"codex_command"`
@@ -42,6 +47,8 @@ type Config struct {
 	CodexTimeoutMs       int    `json:"codex_timeout_ms"`
 	CodexTimeoutMsSet    bool   `json:"-"` // tracks if codex_timeout_ms was explicitly set in config
 	CodexSandbox         string `json:"codex_sandbox"`
+	CodexFullAuto        bool   `json:"codex_full_auto"`
+	CodexFullAutoSet     bool   `json:"-"` // tracks if codex_full_auto was explicitly set in config
 
 	IterationDelayMs    int  `json:"iteration_delay_ms"`
 	IterationDelayMsSet bool `json:"-"` // tracks if iteration_delay_ms was explicitly set in config
@@ -63,7 +70,8 @@ type Config struct {
 	ReviewFirstPrompt  string `json:"-"`
 	ReviewSecondPrompt string `json:"-"`
 	CodexPrompt        string `json:"-"`
-	MakePlanPrompt     string `json:"-"`
+	MakePlanClaude     string `json:"-"`
+	MakePlanCodex      string `json:"-"`
 
 	// custom agents (loaded separately from files)
 	CustomAgents []CustomAgent `json:"-"`
@@ -204,6 +212,8 @@ func loadConfigFromDirs(globalDir, localDir string) (*Config, error) {
 	c := &Config{
 		ClaudeCommand:        values.ClaudeCommand,
 		ClaudeArgs:           values.ClaudeArgs,
+		TaskExecutor:         values.TaskExecutor,
+		PlanExecutor:         values.PlanExecutor,
 		CodexEnabled:         values.CodexEnabled,
 		CodexEnabledSet:      values.CodexEnabledSet,
 		CodexCommand:         values.CodexCommand,
@@ -212,6 +222,8 @@ func loadConfigFromDirs(globalDir, localDir string) (*Config, error) {
 		CodexTimeoutMs:       values.CodexTimeoutMs,
 		CodexTimeoutMsSet:    values.CodexTimeoutMsSet,
 		CodexSandbox:         values.CodexSandbox,
+		CodexFullAuto:        values.CodexFullAuto,
+		CodexFullAutoSet:     values.CodexFullAutoSet,
 		IterationDelayMs:     values.IterationDelayMs,
 		IterationDelayMsSet:  values.IterationDelayMsSet,
 		TaskRetryCount:       values.TaskRetryCount,
@@ -225,7 +237,8 @@ func loadConfigFromDirs(globalDir, localDir string) (*Config, error) {
 		ReviewFirstPrompt:    prompts.ReviewFirst,
 		ReviewSecondPrompt:   prompts.ReviewSecond,
 		CodexPrompt:          prompts.Codex,
-		MakePlanPrompt:       prompts.MakePlan,
+		MakePlanClaude:       prompts.MakePlanClaude,
+		MakePlanCodex:        prompts.MakePlanCodex,
 		CustomAgents:         agents,
 		configDir:            globalDir,
 		localDir:             localDir,

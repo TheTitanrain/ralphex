@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +32,11 @@ const (
 	ModeCodexOnly Mode = "codex-only" // skip tasks and first review, run only codex loop
 	ModeTasksOnly Mode = "tasks-only" // run only task phase, skip all reviews
 	ModePlan      Mode = "plan"       // interactive plan creation mode
+)
+
+const (
+	executorClaude = "claude"
+	executorCodex  = "codex"
 )
 
 // Config holds runner configuration.
@@ -83,6 +89,11 @@ type Runner struct {
 	log            Logger
 	claude         Executor
 	codex          Executor
+	taskExecutor   Executor
+	planExecutor   Executor
+	taskExecName   string
+	planExecName   string
+	initErr        error
 	inputCollector InputCollector
 	iterationDelay time.Duration
 	taskRetryCount int
@@ -111,6 +122,13 @@ func New(cfg Config, log Logger) *Runner {
 		},
 		Debug: cfg.Debug,
 	}
+	// build codex JSON executor for task/plan execution
+	codexJSONExec := &executor.CodexJSONExecutor{
+		OutputHandler: func(text string) {
+			log.PrintAligned(text)
+		},
+		Debug: cfg.Debug,
+	}
 	if cfg.AppConfig != nil {
 		codexExec.Command = cfg.AppConfig.CodexCommand
 		codexExec.Model = cfg.AppConfig.CodexModel
@@ -118,6 +136,13 @@ func New(cfg Config, log Logger) *Runner {
 		codexExec.TimeoutMs = cfg.AppConfig.CodexTimeoutMs
 		codexExec.Sandbox = cfg.AppConfig.CodexSandbox
 		codexExec.ErrorPatterns = cfg.AppConfig.CodexErrorPatterns
+		codexJSONExec.Command = cfg.AppConfig.CodexCommand
+		codexJSONExec.Model = cfg.AppConfig.CodexModel
+		codexJSONExec.ReasoningEffort = cfg.AppConfig.CodexReasoningEffort
+		codexJSONExec.TimeoutMs = cfg.AppConfig.CodexTimeoutMs
+		codexJSONExec.Sandbox = cfg.AppConfig.CodexSandbox
+		codexJSONExec.FullAuto = cfg.AppConfig.CodexFullAuto
+		codexJSONExec.ErrorPatterns = cfg.AppConfig.CodexErrorPatterns
 	}
 
 	// auto-disable codex if the binary is not installed
@@ -132,7 +157,14 @@ func New(cfg Config, log Logger) *Runner {
 		}
 	}
 
-	return NewWithExecutors(cfg, log, claudeExec, codexExec)
+	r := NewWithExecutors(cfg, log, claudeExec, codexExec)
+	if r.taskExecName == executorCodex {
+		r.taskExecutor = codexJSONExec
+	}
+	if r.planExecName == executorCodex {
+		r.planExecutor = codexJSONExec
+	}
+	return r
 }
 
 // NewWithExecutors creates a new Runner with custom executors (for testing).
@@ -152,11 +184,40 @@ func NewWithExecutors(cfg Config, log Logger, claude, codex Executor) *Runner {
 		retryCount = cfg.TaskRetryCount
 	}
 
+	// determine task/plan executor selection
+	taskExecName := executorClaude
+	planExecName := executorClaude
+	if cfg.AppConfig != nil {
+		if cfg.AppConfig.TaskExecutor != "" {
+			taskExecName = cfg.AppConfig.TaskExecutor
+		}
+		if cfg.AppConfig.PlanExecutor != "" {
+			planExecName = cfg.AppConfig.PlanExecutor
+		}
+	}
+	taskExecName = normalizeExecutorName(taskExecName)
+	planExecName = normalizeExecutorName(planExecName)
+
+	taskExec := resolveExecutor(taskExecName, claude, codex)
+	planExec := resolveExecutor(planExecName, claude, codex)
+
+	var initErr error
+	if !isValidExecutorName(taskExecName) {
+		initErr = fmt.Errorf("invalid task_executor: %s", taskExecName)
+	} else if !isValidExecutorName(planExecName) {
+		initErr = fmt.Errorf("invalid plan_executor: %s", planExecName)
+	}
+
 	return &Runner{
 		cfg:            cfg,
 		log:            log,
 		claude:         claude,
 		codex:          codex,
+		taskExecutor:   taskExec,
+		planExecutor:   planExec,
+		taskExecName:   taskExecName,
+		planExecName:   planExecName,
+		initErr:        initErr,
 		iterationDelay: iterDelay,
 		taskRetryCount: retryCount,
 	}
@@ -167,8 +228,35 @@ func (r *Runner) SetInputCollector(c InputCollector) {
 	r.inputCollector = c
 }
 
+func normalizeExecutorName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return executorClaude
+	}
+	return strings.ToLower(trimmed)
+}
+
+func isValidExecutorName(name string) bool {
+	switch name {
+	case executorClaude, executorCodex:
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveExecutor(name string, claude, codex Executor) Executor {
+	if name == executorCodex {
+		return codex
+	}
+	return claude
+}
+
 // Run executes the main loop based on configured mode.
 func (r *Runner) Run(ctx context.Context) error {
+	if err := r.validateExecutors(); err != nil {
+		return err
+	}
 	switch r.cfg.Mode {
 	case ModeFull:
 		return r.runFull(ctx)
@@ -182,6 +270,49 @@ func (r *Runner) Run(ctx context.Context) error {
 		return r.runPlanCreation(ctx)
 	default:
 		return fmt.Errorf("unknown mode: %s", r.cfg.Mode)
+	}
+}
+
+func (r *Runner) validateExecutors() error {
+	if r.initErr != nil {
+		return r.initErr
+	}
+
+	if r.usesCodexPrimary() {
+		cfg := r.cfg.AppConfig
+		if cfg == nil {
+			return errors.New("codex executor selected but config is missing")
+		}
+		codexCmd := cfg.CodexCommand
+		if codexCmd == "" {
+			codexCmd = "codex"
+		}
+		if _, err := exec.LookPath(codexCmd); err != nil {
+			return fmt.Errorf("%s not found in PATH", codexCmd)
+		}
+		if !cfg.CodexFullAuto {
+			return errors.New("codex_full_auto must be true when task_executor or plan_executor is codex")
+		}
+		sandbox := strings.TrimSpace(cfg.CodexSandbox)
+		if sandbox == "" {
+			sandbox = "read-only"
+		}
+		if strings.EqualFold(sandbox, "read-only") {
+			return errors.New("codex_sandbox must allow writes (workspace-write or danger-full-access) when using codex for tasks or plan creation")
+		}
+	}
+
+	return nil
+}
+
+func (r *Runner) usesCodexPrimary() bool {
+	switch r.cfg.Mode {
+	case ModePlan:
+		return r.planExecName == executorCodex
+	case ModeTasksOnly, ModeFull:
+		return r.taskExecName == executorCodex
+	default:
+		return false
 	}
 }
 
@@ -303,6 +434,34 @@ func (r *Runner) runTasksOnly(ctx context.Context) error {
 	return nil
 }
 
+func (r *Runner) runTaskExecutor(ctx context.Context, prompt string) executor.Result {
+	if r.taskExecName == executorCodex {
+		return r.taskExecutor.Run(ctx, prompt)
+	}
+	return r.runClaudeWithLimitRetry(ctx, prompt)
+}
+
+func (r *Runner) runPlanExecutor(ctx context.Context, prompt string) executor.Result {
+	if r.planExecName == executorCodex {
+		return r.planExecutor.Run(ctx, prompt)
+	}
+	return r.runClaudeWithLimitRetry(ctx, prompt)
+}
+
+func (r *Runner) taskExecutorLabel() string {
+	if r.taskExecName == "" {
+		return executorClaude
+	}
+	return r.taskExecName
+}
+
+func (r *Runner) planExecutorLabel() string {
+	if r.planExecName == "" {
+		return executorClaude
+	}
+	return r.planExecName
+}
+
 // runTaskPhase executes tasks until completion or max iterations.
 // executes ONE Task section per iteration.
 func (r *Runner) runTaskPhase(ctx context.Context) error {
@@ -318,12 +477,12 @@ func (r *Runner) runTaskPhase(ctx context.Context) error {
 
 		r.log.PrintSection(NewTaskIterationSection(i))
 
-		result := r.runClaudeWithLimitRetry(ctx, prompt)
+		result := r.runTaskExecutor(ctx, prompt)
 		if result.Error != nil {
-			if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
+			if err := r.handlePatternMatchError(result.Error, r.taskExecutorLabel()); err != nil {
 				return err
 			}
-			return fmt.Errorf("claude execution: %w", result.Error)
+			return fmt.Errorf("%s execution: %w", r.taskExecutorLabel(), result.Error)
 		}
 
 		if result.Signal == SignalCompleted {
@@ -586,9 +745,10 @@ var ErrUserRejectedPlan = errors.New("user rejected plan")
 
 // draftReviewResult holds the result of draft review handling.
 type draftReviewResult struct {
-	handled  bool   // true if draft was found and handled
-	feedback string // revision feedback (non-empty only for "revise" action)
-	err      error  // error if review failed or user rejected
+	handled   bool   // true if draft was found and handled
+	feedback  string // revision feedback (non-empty only for "revise" action)
+	err       error  // error if review failed or user rejected
+	completed bool   // true if plan creation completed (plan file written)
 }
 
 // handlePlanDraft processes PLAN_DRAFT signal if present in output.
@@ -603,6 +763,10 @@ func (r *Runner) handlePlanDraft(ctx context.Context, output string) draftReview
 		return draftReviewResult{handled: false}
 	}
 
+	return r.handlePlanDraftContent(ctx, planContent)
+}
+
+func (r *Runner) handlePlanDraftContent(ctx context.Context, planContent string) draftReviewResult {
 	r.log.Print("plan draft ready for review")
 
 	action, feedback, askErr := r.inputCollector.AskDraftReview(ctx, "Review the plan draft", planContent)
@@ -616,6 +780,14 @@ func (r *Runner) handlePlanDraft(ctx context.Context, output string) draftReview
 	switch action {
 	case "accept":
 		r.log.Print("draft accepted, continuing to write plan file...")
+		if r.planExecName == executorCodex {
+			path, writeErr := r.writePlanFromDraft(planContent)
+			if writeErr != nil {
+				return draftReviewResult{handled: true, err: writeErr}
+			}
+			r.log.Print("plan file written: %s", path)
+			return draftReviewResult{handled: true, completed: true}
+		}
 		return draftReviewResult{handled: true}
 	case "revise":
 		r.log.Print("revision requested, re-running with feedback...")
@@ -689,12 +861,12 @@ func (r *Runner) runPlanCreation(ctx context.Context) error {
 			lastRevisionFeedback = "" // clear after use
 		}
 
-		result := r.runClaudeWithLimitRetry(ctx, prompt)
+		result := r.runPlanExecutor(ctx, prompt)
 		if result.Error != nil {
-			if err := r.handlePatternMatchError(result.Error, "claude"); err != nil {
+			if err := r.handlePatternMatchError(result.Error, r.planExecutorLabel()); err != nil {
 				return err
 			}
-			return fmt.Errorf("claude execution: %w", result.Error)
+			return fmt.Errorf("%s execution: %w", r.planExecutorLabel(), result.Error)
 		}
 
 		if result.Signal == SignalFailed {
@@ -713,6 +885,9 @@ func (r *Runner) runPlanCreation(ctx context.Context) error {
 			return draftResult.err
 		}
 		if draftResult.handled {
+			if draftResult.completed {
+				return nil
+			}
 			lastRevisionFeedback = draftResult.feedback
 			time.Sleep(r.iterationDelay)
 			continue
@@ -726,6 +901,23 @@ func (r *Runner) runPlanCreation(ctx context.Context) error {
 		if handled {
 			time.Sleep(r.iterationDelay)
 			continue
+		}
+
+		// fallback: detect plan draft markdown without signals (for non-claude executors)
+		if draftText, ok := extractPlanDraftFromOutput(result.Output); ok {
+			r.log.Print("warning: plan draft detected without signal, continuing with draft review")
+			draftResult := r.handlePlanDraftContent(ctx, draftText)
+			if draftResult.err != nil {
+				return draftResult.err
+			}
+			if draftResult.handled {
+				if draftResult.completed {
+					return nil
+				}
+				lastRevisionFeedback = draftResult.feedback
+				time.Sleep(r.iterationDelay)
+				continue
+			}
 		}
 
 		// no question, no draft, and no completion - continue
@@ -854,6 +1046,87 @@ func parseClaudeLimitReset(output string, now time.Time) (time.Time, bool) {
 	}
 
 	return reset, true
+}
+
+func extractPlanDraftFromOutput(output string) (string, bool) {
+	text := strings.TrimSpace(output)
+	if text == "" {
+		return "", false
+	}
+
+	// prefer fenced markdown block
+	start := strings.Index(text, "```")
+	if start >= 0 {
+		rest := text[start+3:]
+		if strings.HasPrefix(rest, "markdown") {
+			rest = rest[len("markdown"):]
+		}
+		// trim leading newline
+		rest = strings.TrimLeft(rest, "\r\n")
+		end := strings.Index(rest, "```")
+		if end >= 0 {
+			draft := strings.TrimSpace(rest[:end])
+			if draft != "" {
+				return draft, true
+			}
+		}
+	}
+
+	// fallback: detect inline markdown plan without fences
+	planIdx := strings.Index(text, "# Plan")
+	if planIdx >= 0 {
+		draft := strings.TrimSpace(text[planIdx:])
+		if draft != "" {
+			return draft, true
+		}
+	}
+
+	return "", false
+}
+
+var planSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+func (r *Runner) writePlanFromDraft(planContent string) (string, error) {
+	plansDir := "docs/plans"
+	if r.cfg.AppConfig != nil && r.cfg.AppConfig.PlansDir != "" {
+		plansDir = r.cfg.AppConfig.PlansDir
+	}
+
+	if err := os.MkdirAll(plansDir, 0o750); err != nil {
+		return "", fmt.Errorf("create plans dir: %w", err)
+	}
+
+	slug := strings.ToLower(strings.TrimSpace(r.cfg.PlanDescription))
+	slug = planSlugRe.ReplaceAllString(slug, "-")
+	slug = strings.Trim(slug, "-")
+	if slug == "" {
+		slug = "plan"
+	}
+
+	date := time.Now().Format("2006-01-02")
+	filename := fmt.Sprintf("%s-%s.md", date, slug)
+	path := filepath.Join(plansDir, filename)
+
+	if _, err := os.Stat(path); err == nil {
+		for i := 2; ; i++ {
+			alt := filepath.Join(plansDir, fmt.Sprintf("%s-%s-%d.md", date, slug, i))
+			if _, err := os.Stat(alt); os.IsNotExist(err) {
+				path = alt
+				break
+			}
+		}
+	}
+
+	content := strings.TrimSpace(planContent)
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return "", fmt.Errorf("write plan file: %w", err)
+	}
+
+	return path, nil
 }
 
 // sleepWithContext pauses for the given duration or returns early if the context is canceled.

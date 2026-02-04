@@ -17,6 +17,8 @@ type Values struct {
 	ClaudeCommand        string
 	ClaudeArgs           string
 	ClaudeErrorPatterns  []string // patterns to detect in claude output (e.g., rate limit messages)
+	TaskExecutor         string
+	PlanExecutor         string
 	CodexEnabled         bool
 	CodexEnabledSet      bool // tracks if codex_enabled was explicitly set
 	CodexCommand         string
@@ -25,6 +27,8 @@ type Values struct {
 	CodexTimeoutMs       int
 	CodexTimeoutMsSet    bool // tracks if codex_timeout_ms was explicitly set
 	CodexSandbox         string
+	CodexFullAuto        bool
+	CodexFullAutoSet     bool     // tracks if codex_full_auto was explicitly set
 	CodexErrorPatterns   []string // patterns to detect in codex output (e.g., rate limit messages)
 	IterationDelayMs     int
 	IterationDelayMsSet  bool // tracks if iteration_delay_ms was explicitly set
@@ -130,6 +134,12 @@ func (vl *valuesLoader) parseValuesFromBytes(data []byte) (Values, error) {
 	if key, err := section.GetKey("claude_args"); err == nil {
 		values.ClaudeArgs = key.String()
 	}
+	if key, err := section.GetKey("task_executor"); err == nil {
+		values.TaskExecutor = strings.TrimSpace(key.String())
+	}
+	if key, err := section.GetKey("plan_executor"); err == nil {
+		values.PlanExecutor = strings.TrimSpace(key.String())
+	}
 
 	// codex settings
 	if key, err := section.GetKey("codex_enabled"); err == nil {
@@ -162,6 +172,14 @@ func (vl *valuesLoader) parseValuesFromBytes(data []byte) (Values, error) {
 	}
 	if key, err := section.GetKey("codex_sandbox"); err == nil {
 		values.CodexSandbox = key.String()
+	}
+	if key, err := section.GetKey("codex_full_auto"); err == nil {
+		val, boolErr := key.Bool()
+		if boolErr != nil {
+			return Values{}, fmt.Errorf("invalid codex_full_auto: %w", boolErr)
+		}
+		values.CodexFullAuto = val
+		values.CodexFullAutoSet = true
 	}
 
 	// timing settings
@@ -242,6 +260,12 @@ func (dst *Values) mergeFrom(src *Values) {
 		dst.CodexEnabled = src.CodexEnabled
 		dst.CodexEnabledSet = true
 	}
+	if src.TaskExecutor != "" {
+		dst.TaskExecutor = src.TaskExecutor
+	}
+	if src.PlanExecutor != "" {
+		dst.PlanExecutor = src.PlanExecutor
+	}
 	if src.CodexCommand != "" {
 		dst.CodexCommand = src.CodexCommand
 	}
@@ -257,6 +281,10 @@ func (dst *Values) mergeFrom(src *Values) {
 	}
 	if src.CodexSandbox != "" {
 		dst.CodexSandbox = src.CodexSandbox
+	}
+	if src.CodexFullAutoSet {
+		dst.CodexFullAuto = src.CodexFullAuto
+		dst.CodexFullAutoSet = true
 	}
 	if src.IterationDelayMsSet {
 		dst.IterationDelayMs = src.IterationDelayMs

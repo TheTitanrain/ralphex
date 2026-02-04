@@ -22,6 +22,16 @@ claude_command = claude
 # --verbose: enable detailed logging
 claude_args = --dangerously-skip-permissions --output-format stream-json --verbose
 
+# task_executor: executor for task phase (plan implementation)
+# available: claude, codex
+# default: claude
+task_executor = claude
+
+# plan_executor: executor for interactive plan creation (--plan)
+# available: claude, codex
+# default: claude
+plan_executor = claude
+
 # ------------------------------------------------------------------------------
 # codex executor
 # ------------------------------------------------------------------------------
@@ -55,6 +65,10 @@ codex_timeout_ms = 3600000
 # note: in docker, sandbox is auto-disabled (landlock doesn't work in containers)
 # default: read-only
 codex_sandbox = read-only
+
+# codex_full_auto: allow codex to edit files without prompts (required for tasks/plan)
+# default: false
+codex_full_auto = false
 
 # ------------------------------------------------------------------------------
 # timing

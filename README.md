@@ -505,7 +505,7 @@ Agents to launch:
 
 - `claude` - Claude Code CLI
 - `fzf` - for plan selection (optional)
-- `codex` - for external review (optional)
+- `codex` - for external review (optional); required if `task_executor` or `plan_executor` is `codex`
 
 ## Configuration
 
@@ -519,6 +519,8 @@ ralphex uses a configuration directory at `~/.config/ralphex/` with the followin
 │   ├── review_first.txt
 │   ├── review_second.txt
 │   └── codex.txt
+│   ├── make_plan_claude.txt
+│   └── make_plan_codex.txt
 └── agents/             # custom review agents (*.txt files)
 ```
 
@@ -555,12 +557,15 @@ project/
 |--------|-------------|---------|
 | `claude_command` | Claude CLI command | `claude` |
 | `claude_args` | Claude CLI arguments | `--dangerously-skip-permissions --output-format stream-json --verbose` |
+| `task_executor` | Task execution executor (`claude` or `codex`) | `claude` |
+| `plan_executor` | Plan creation executor (`claude` or `codex`) | `claude` |
 | `codex_enabled` | Enable codex review phase | `true` |
 | `codex_command` | Codex CLI command | `codex` |
 | `codex_model` | Codex model ID | `gpt-5.2-codex` |
 | `codex_reasoning_effort` | Reasoning effort level | `xhigh` |
 | `codex_timeout_ms` | Codex timeout in ms | `3600000` |
 | `codex_sandbox` | Sandbox mode | `read-only` |
+| `codex_full_auto` | Use `--full-auto` for codex (required for tasks/plan) | `false` |
 | `iteration_delay_ms` | Delay between iterations | `2000` |
 | `task_retry_count` | Task retry attempts | `1` |
 | `plans_dir` | Plans directory | `docs/plans` |
@@ -601,7 +606,7 @@ Reference them directly in prompt files by name, e.g., `qa-expert - "Review for 
 
 **What if codex isn't installed?**
 
-Codex is optional. If not installed, the codex review phase is skipped automatically.
+Codex is optional for review. If not installed, the codex review phase is skipped automatically. If `task_executor` or `plan_executor` is set to `codex`, ralphex will error because codex is required for tasks/plan execution.
 
 **Can I run just reviews without task execution?**
 

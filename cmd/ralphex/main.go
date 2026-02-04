@@ -142,9 +142,18 @@ func run(ctx context.Context, o opts) error {
 		return nil
 	}
 
-	// check dependencies using configured command (or default "claude")
-	if depErr := checkClaudeDep(cfg); depErr != nil {
-		return depErr
+	mode := determineMode(o)
+
+	// check dependencies based on selected executors and mode
+	if needsClaude(cfg, mode) {
+		if depErr := checkClaudeDep(cfg); depErr != nil {
+			return depErr
+		}
+	}
+	if needsCodexPrimary(cfg, mode) {
+		if depErr := checkCodexDep(cfg); depErr != nil {
+			return depErr
+		}
 	}
 
 	// require running from repo root
@@ -165,8 +174,6 @@ func run(ctx context.Context, o opts) error {
 
 	// detect default branch for prompt templates
 	defaultBranch := gitSvc.GetDefaultBranch()
-
-	mode := determineMode(o)
 
 	// create plan selector for use by plan selection and plan mode
 	selector := plan.NewSelector(cfg.PlansDir, colors)
@@ -346,6 +353,58 @@ func checkClaudeDep(cfg *config.Config) error {
 		return fmt.Errorf("%s not found in PATH", claudeCmd)
 	}
 	return nil
+}
+
+// checkCodexDep checks that the codex command is available in PATH.
+func checkCodexDep(cfg *config.Config) error {
+	codexCmd := cfg.CodexCommand
+	if codexCmd == "" {
+		codexCmd = "codex"
+	}
+	if _, err := exec.LookPath(codexCmd); err != nil {
+		return fmt.Errorf("%s not found in PATH", codexCmd)
+	}
+	return nil
+}
+
+func normalizeExecutorName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "claude"
+	}
+	return strings.ToLower(trimmed)
+}
+
+func taskExecutor(cfg *config.Config) string {
+	return normalizeExecutorName(cfg.TaskExecutor)
+}
+
+func planExecutor(cfg *config.Config) string {
+	return normalizeExecutorName(cfg.PlanExecutor)
+}
+
+func needsClaude(cfg *config.Config, mode processor.Mode) bool {
+	switch mode {
+	case processor.ModePlan:
+		return planExecutor(cfg) == "claude"
+	case processor.ModeTasksOnly:
+		return taskExecutor(cfg) == "claude"
+	case processor.ModeFull, processor.ModeReview, processor.ModeCodexOnly:
+		return true
+	default:
+		return true
+	}
+}
+
+func needsCodexPrimary(cfg *config.Config, mode processor.Mode) bool {
+	switch mode {
+	case processor.ModePlan:
+		return planExecutor(cfg) == "codex"
+	case processor.ModeTasksOnly, processor.ModeFull:
+		return taskExecutor(cfg) == "codex"
+	default:
+		return false
+	}
 }
 
 // isWatchOnlyMode returns true if running in watch-only mode.

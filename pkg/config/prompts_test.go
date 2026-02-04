@@ -24,7 +24,8 @@ func TestPromptLoader_Load_FromUserDir(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_first.txt"), []byte("custom first review"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_second.txt"), []byte("custom second review"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "codex.txt"), []byte("custom codex prompt"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan.txt"), []byte("custom make plan prompt"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_claude.txt"), []byte("custom make plan prompt"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_codex.txt"), []byte("custom make plan codex prompt"), 0o600))
 
 	loader := newPromptLoader(defaultsFS)
 	prompts, err := loader.Load("", globalDir)
@@ -34,7 +35,8 @@ func TestPromptLoader_Load_FromUserDir(t *testing.T) {
 	assert.Equal(t, "custom first review", prompts.ReviewFirst)
 	assert.Equal(t, "custom second review", prompts.ReviewSecond)
 	assert.Equal(t, "custom codex prompt", prompts.Codex)
-	assert.Equal(t, "custom make plan prompt", prompts.MakePlan)
+	assert.Equal(t, "custom make plan prompt", prompts.MakePlanClaude)
+	assert.Equal(t, "custom make plan codex prompt", prompts.MakePlanCodex)
 }
 
 func TestPromptLoader_Load_PartialUserFiles(t *testing.T) {
@@ -64,7 +66,8 @@ func TestPromptLoader_Load_NoUserDir(t *testing.T) {
 	// should fall back to embedded defaults
 	assert.Contains(t, prompts.Task, "{{PLAN_FILE}}")
 	assert.Contains(t, prompts.ReviewFirst, "{{GOAL}}")
-	assert.Contains(t, prompts.MakePlan, "{{PLAN_DESCRIPTION}}")
+	assert.Contains(t, prompts.MakePlanClaude, "{{PLAN_DESCRIPTION}}")
+	assert.Contains(t, prompts.MakePlanCodex, "{{PLAN_DESCRIPTION}}")
 }
 
 func TestPromptLoader_Load_EmptyUserFile(t *testing.T) {
@@ -387,14 +390,16 @@ func TestPromptLoader_Load_MakePlanPrompt(t *testing.T) {
 	globalDir := filepath.Join(tmpDir, "prompts")
 	require.NoError(t, os.MkdirAll(globalDir, 0o700))
 
-	// test custom make_plan prompt
-	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan.txt"), []byte("custom plan prompt with {{PLAN_DESCRIPTION}}"), 0o600))
+	// test custom make_plan prompts
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_claude.txt"), []byte("custom plan prompt with {{PLAN_DESCRIPTION}}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_codex.txt"), []byte("custom codex plan prompt with {{PLAN_DESCRIPTION}}"), 0o600))
 
 	loader := newPromptLoader(defaultsFS)
 	prompts, err := loader.Load("", globalDir)
 	require.NoError(t, err)
 
-	assert.Equal(t, "custom plan prompt with {{PLAN_DESCRIPTION}}", prompts.MakePlan)
+	assert.Equal(t, "custom plan prompt with {{PLAN_DESCRIPTION}}", prompts.MakePlanClaude)
+	assert.Equal(t, "custom codex plan prompt with {{PLAN_DESCRIPTION}}", prompts.MakePlanCodex)
 }
 
 func TestPromptLoader_Load_MakePlanPrompt_FallsBackToEmbedded(t *testing.T) {
@@ -406,10 +411,11 @@ func TestPromptLoader_Load_MakePlanPrompt_FallsBackToEmbedded(t *testing.T) {
 	require.NoError(t, err)
 
 	// should fall back to embedded make_plan prompt
-	assert.Contains(t, prompts.MakePlan, "{{PLAN_DESCRIPTION}}")
-	assert.Contains(t, prompts.MakePlan, "{{PROGRESS_FILE}}")
-	assert.Contains(t, prompts.MakePlan, "RALPHEX:QUESTION")
-	assert.Contains(t, prompts.MakePlan, "RALPHEX:PLAN_READY")
+	assert.Contains(t, prompts.MakePlanClaude, "{{PLAN_DESCRIPTION}}")
+	assert.Contains(t, prompts.MakePlanClaude, "{{PROGRESS_FILE}}")
+	assert.Contains(t, prompts.MakePlanClaude, "RALPHEX:QUESTION")
+	assert.Contains(t, prompts.MakePlanClaude, "RALPHEX:PLAN_READY")
+	assert.Contains(t, prompts.MakePlanCodex, "{{PLAN_DESCRIPTION}}")
 }
 
 func TestPromptLoader_Load_MakePlanPrompt_LocalOverridesGlobal(t *testing.T) {
@@ -419,16 +425,19 @@ func TestPromptLoader_Load_MakePlanPrompt_LocalOverridesGlobal(t *testing.T) {
 	require.NoError(t, os.MkdirAll(globalDir, 0o700))
 	require.NoError(t, os.MkdirAll(localDir, 0o700))
 
-	// global make_plan prompt
-	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan.txt"), []byte("global make plan"), 0o600))
-	// local make_plan prompt
-	require.NoError(t, os.WriteFile(filepath.Join(localDir, "make_plan.txt"), []byte("local make plan"), 0o600))
+	// global make_plan prompts
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_claude.txt"), []byte("global make plan"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_codex.txt"), []byte("global make plan codex"), 0o600))
+	// local make_plan prompts
+	require.NoError(t, os.WriteFile(filepath.Join(localDir, "make_plan_claude.txt"), []byte("local make plan"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(localDir, "make_plan_codex.txt"), []byte("local make plan codex"), 0o600))
 
 	loader := newPromptLoader(defaultsFS)
 	prompts, err := loader.Load(localDir, globalDir)
 	require.NoError(t, err)
 
-	assert.Equal(t, "local make plan", prompts.MakePlan)
+	assert.Equal(t, "local make plan", prompts.MakePlanClaude)
+	assert.Equal(t, "local make plan codex", prompts.MakePlanCodex)
 }
 
 func TestPromptLoader_Load_AllCommentedPromptsFallbackToEmbedded(t *testing.T) {
@@ -442,7 +451,8 @@ func TestPromptLoader_Load_AllCommentedPromptsFallbackToEmbedded(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_first.txt"), []byte(commentedContent), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_second.txt"), []byte(commentedContent), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "codex.txt"), []byte(commentedContent), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan.txt"), []byte(commentedContent), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_claude.txt"), []byte(commentedContent), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_codex.txt"), []byte(commentedContent), 0o600))
 
 	loader := newPromptLoader(defaultsFS)
 	prompts, err := loader.Load("", globalDir)
@@ -453,7 +463,8 @@ func TestPromptLoader_Load_AllCommentedPromptsFallbackToEmbedded(t *testing.T) {
 	assert.Contains(t, prompts.ReviewFirst, "{{GOAL}}", "review_first prompt should fall back to embedded")
 	assert.Contains(t, prompts.ReviewSecond, "{{GOAL}}", "review_second prompt should fall back to embedded")
 	assert.Contains(t, prompts.Codex, "{{CODEX_OUTPUT}}", "codex prompt should fall back to embedded")
-	assert.Contains(t, prompts.MakePlan, "{{PLAN_DESCRIPTION}}", "make_plan prompt should fall back to embedded")
+	assert.Contains(t, prompts.MakePlanClaude, "{{PLAN_DESCRIPTION}}", "make_plan prompt should fall back to embedded")
+	assert.Contains(t, prompts.MakePlanCodex, "{{PLAN_DESCRIPTION}}", "make_plan codex prompt should fall back to embedded")
 }
 
 func TestPromptLoader_Load_MixedCommentedAndCustomPrompts(t *testing.T) {
@@ -470,7 +481,8 @@ func TestPromptLoader_Load_MixedCommentedAndCustomPrompts(t *testing.T) {
 	// some prompts have custom content (should use custom)
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_first.txt"), []byte("custom review first prompt"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "review_second.txt"), []byte("# header comment\ncustom review second"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan.txt"), []byte("custom make plan"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_claude.txt"), []byte("custom make plan"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(globalDir, "make_plan_codex.txt"), []byte("custom make plan codex"), 0o600))
 
 	loader := newPromptLoader(defaultsFS)
 	prompts, err := loader.Load("", globalDir)
@@ -483,7 +495,8 @@ func TestPromptLoader_Load_MixedCommentedAndCustomPrompts(t *testing.T) {
 	// custom prompts are used (comment stripping applied)
 	assert.Equal(t, "custom review first prompt", prompts.ReviewFirst)
 	assert.Equal(t, "custom review second", prompts.ReviewSecond)
-	assert.Equal(t, "custom make plan", prompts.MakePlan)
+	assert.Equal(t, "custom make plan", prompts.MakePlanClaude)
+	assert.Equal(t, "custom make plan codex", prompts.MakePlanCodex)
 }
 
 func TestPromptLoader_Load_LocalAllCommentedFallsBackToGlobal(t *testing.T) {

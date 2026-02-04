@@ -13,11 +13,12 @@ import (
 // Prompts holds all loaded prompt templates for different phases of execution.
 // Each prompt can be customized by placing a .txt file in the prompts directory.
 type Prompts struct {
-	Task         string
-	ReviewFirst  string
-	ReviewSecond string
-	Codex        string
-	MakePlan     string
+	Task           string
+	ReviewFirst    string
+	ReviewSecond   string
+	Codex          string
+	MakePlanClaude string
+	MakePlanCodex  string
 }
 
 // promptLoader implements PromptLoader with embedded filesystem fallback.
@@ -55,9 +56,14 @@ func (p *promptLoader) Load(localDir, globalDir string) (Prompts, error) {
 		return Prompts{}, fmt.Errorf("load codex prompt: %w", err)
 	}
 
-	prompts.MakePlan, err = p.loadPromptWithLocalFallback(localDir, globalDir, makePlanPromptFile)
+	prompts.MakePlanClaude, err = p.loadPlanPromptWithFallback(localDir, globalDir, makePlanClaudeFile)
 	if err != nil {
-		return Prompts{}, fmt.Errorf("load make_plan prompt: %w", err)
+		return Prompts{}, fmt.Errorf("load make_plan_claude prompt: %w", err)
+	}
+
+	prompts.MakePlanCodex, err = p.loadPlanPromptWithFallback(localDir, globalDir, makePlanCodexFile)
+	if err != nil {
+		return Prompts{}, fmt.Errorf("load make_plan_codex prompt: %w", err)
 	}
 
 	return prompts, nil
@@ -92,6 +98,37 @@ func (p *promptLoader) loadPromptWithFallback(userPath, embedPath string) (strin
 		return content, nil
 	}
 	return p.loadPromptFromEmbedFS(embedPath)
+}
+
+// loadPlanPromptWithFallback loads a plan prompt with fallback to legacy make_plan.txt.
+func (p *promptLoader) loadPlanPromptWithFallback(localDir, globalDir, filename string) (string, error) {
+	// try local first
+	if localDir != "" {
+		content, err := p.loadPromptFile(filepath.Join(localDir, filename))
+		if err != nil {
+			return "", err
+		}
+		if content != "" {
+			return content, nil
+		}
+		legacy, err := p.loadPromptFile(filepath.Join(localDir, makePlanPromptFile))
+		if err != nil {
+			return "", err
+		}
+		if legacy != "" {
+			return legacy, nil
+		}
+	}
+
+	// global → embedded with legacy fallback
+	content, err := p.loadPromptWithFallback(filepath.Join(globalDir, filename), "defaults/prompts/"+filename)
+	if err != nil {
+		return "", err
+	}
+	if content != "" {
+		return content, nil
+	}
+	return p.loadPromptWithFallback(filepath.Join(globalDir, makePlanPromptFile), "defaults/prompts/"+makePlanPromptFile)
 }
 
 // loadPromptFile reads a prompt file from disk.
