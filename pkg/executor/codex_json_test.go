@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -76,4 +77,26 @@ func TestCodexJSONExecutor_Run_Args(t *testing.T) {
 	assert.Contains(t, argsStr, "--full-auto")
 	assert.Contains(t, argsStr, "--sandbox workspace-write")
 	assert.Contains(t, argsStr, "stream_idle_timeout_ms=1234")
+}
+
+func TestCodexJSONExecutor_Run_ErrorPatternInStderr(t *testing.T) {
+	stderr := `error=http 429 Too Many Requests: {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`
+	stdout := `{"type":"turn.failed"}`
+
+	mock := &mockCodexRunner{
+		runFunc: func(_ context.Context, _ string, _ ...string) (CodexStreams, func() error, error) {
+			return mockStreams(stderr, stdout), mockWait(), nil
+		},
+	}
+
+	e := &CodexJSONExecutor{
+		runner:        mock,
+		ErrorPatterns: []string{"usage_limit_reached", "Too Many Requests"},
+	}
+	result := e.Run(context.Background(), "prompt")
+
+	require.Error(t, result.Error)
+	var patternErr *PatternMatchError
+	require.True(t, errors.As(result.Error, &patternErr))
+	assert.Equal(t, "usage_limit_reached", patternErr.Pattern)
 }

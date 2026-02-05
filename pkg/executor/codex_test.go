@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -435,7 +436,13 @@ func TestExecCodexRunner_Run(t *testing.T) {
 	runner := &execCodexRunner{}
 
 	// use echo which writes to stdout
-	streams, wait, err := runner.Run(context.Background(), "echo", "hello")
+	cmd := "echo"
+	args := []string{"hello"}
+	if runtime.GOOS == "windows" {
+		cmd = "cmd"
+		args = []string{"/c", "echo", "hello"}
+	}
+	streams, wait, err := runner.Run(context.Background(), cmd, args...)
 
 	require.NoError(t, err)
 	require.NotNil(t, streams.Stdout)

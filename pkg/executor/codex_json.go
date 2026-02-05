@@ -101,14 +101,23 @@ func (e *CodexJSONExecutor) Run(ctx context.Context, prompt string) Result {
 	}
 
 	// drain stderr to avoid blocking; optionally show if debug enabled
-	stderrDone := make(chan error, 1)
+	stderrDone := make(chan struct {
+		text string
+		err  error
+	}, 1)
 	go func() {
-		stderrDone <- e.processStderr(ctx, streams.Stderr)
+		text, err := e.processStderr(ctx, streams.Stderr)
+		stderrDone <- struct {
+			text string
+			err  error
+		}{text: text, err: err}
 	}()
 
 	output, signal, streamErr, parseErr := e.parseJSONStream(ctx, streams.Stdout)
 
-	stderrErr := <-stderrDone
+	stderrResult := <-stderrDone
+	stderrText := stderrResult.text
+	stderrErr := stderrResult.err
 	waitErr := wait()
 
 	// determine final error (prefer stream/parse errors over wait error)
@@ -128,8 +137,12 @@ func (e *CodexJSONExecutor) Run(ctx context.Context, prompt string) Result {
 		}
 	}
 
-	// check for error patterns in output
-	if pattern := checkErrorPatterns(output, e.ErrorPatterns); pattern != "" {
+	// check for error patterns in output or stderr
+	pattern := checkErrorPatterns(output, e.ErrorPatterns)
+	if pattern == "" {
+		pattern = checkErrorPatterns(stderrText, e.ErrorPatterns)
+	}
+	if pattern != "" {
 		return Result{
 			Output: output,
 			Signal: signal,
@@ -247,27 +260,34 @@ func (e *codexJSONEvent) ItemType() string {
 	return e.Item.Type
 }
 
-func (e *CodexJSONExecutor) processStderr(ctx context.Context, r io.Reader) error {
+func (e *CodexJSONExecutor) processStderr(ctx context.Context, r io.Reader) (string, error) {
 	if r == nil {
-		return nil
+		return "", nil
 	}
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, maxScannerBuffer)
+	var stderr strings.Builder
 
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("context done: %w", ctx.Err())
+			return stderr.String(), fmt.Errorf("context done: %w", ctx.Err())
 		default:
 		}
 
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+		stderr.WriteString(line)
+		stderr.WriteString("\n")
 		if e.Debug && e.OutputHandler != nil {
-			e.OutputHandler(scanner.Text() + "\n")
+			e.OutputHandler(line + "\n")
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read stderr: %w", err)
+		return stderr.String(), fmt.Errorf("read stderr: %w", err)
 	}
-	return nil
+	return stderr.String(), nil
 }

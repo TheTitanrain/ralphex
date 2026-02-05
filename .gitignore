@@ -12,6 +12,7 @@
 coverage.out
 coverage_no_mocks.out
 profile.cov
+.gocache/
 
 # ide and editor
 .idea/

@@ -835,6 +835,9 @@ func TestRunner_ErrorPatternMatch_ClaudeInTaskPhase(t *testing.T) {
 	claude := newMockExecutor([]executor.Result{
 		{Output: "You've hit your limit", Error: &executor.PatternMatchError{Pattern: "You've hit your limit", HelpCmd: "claude /usage"}},
 		{Output: "task done", Signal: processor.SignalCompleted},
+		{Output: "review done", Signal: processor.SignalReviewDone}, // first review
+		{Output: "review done", Signal: processor.SignalReviewDone}, // review loop
+		{Output: "review done", Signal: processor.SignalReviewDone}, // post-codex review loop
 	})
 	codex := newMockExecutor(nil)
 
@@ -849,7 +852,7 @@ func TestRunner_ErrorPatternMatch_ClaudeInTaskPhase(t *testing.T) {
 	err := r.Run(context.Background())
 
 	require.NoError(t, err)
-	assert.Len(t, claude.RunCalls(), 2)
+	assert.Len(t, claude.RunCalls(), 5)
 }
 
 func TestRunner_RunPlan_FallbackDraftWithoutSignal(t *testing.T) {
@@ -861,10 +864,10 @@ func TestRunner_RunPlan_FallbackDraftWithoutSignal(t *testing.T) {
 		"Update README.\n" +
 		"```\n"
 
-	claude := newMockExecutor([]executor.Result{
+	claude := newMockExecutor(nil)
+	codex := newMockExecutor([]executor.Result{
 		{Output: output},
 	})
-	codex := newMockExecutor(nil)
 	inputCollector := newMockInputCollectorWithDraftReview(nil, []struct {
 		action   string
 		feedback string

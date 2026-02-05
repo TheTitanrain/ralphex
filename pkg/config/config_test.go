@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -658,6 +659,9 @@ color_task = #0000ff
 }
 
 func TestLoad_SymlinkedConfigDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on windows")
+	}
 	// simulates real-world scenario where ~/.config/ralphex is symlinked from another repo
 	tmpDir := t.TempDir()
 
@@ -701,6 +705,9 @@ color_task = #123456
 }
 
 func TestLoad_SymlinkedLocalDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on windows")
+	}
 	// simulates local .ralphex being a symlink to shared project config
 	tmpDir := t.TempDir()
 

@@ -113,7 +113,7 @@ claude_error_patterns = You've hit your limit,API Error:
 # comma-separated list of substrings (case-insensitive matching)
 # when detected, ralphex exits gracefully with an informative message
 # default: Rate limit,quota exceeded
-codex_error_patterns = Rate limit,quota exceeded
+codex_error_patterns = Rate limit,quota exceeded,usage_limit_reached,Too Many Requests
 
 # ------------------------------------------------------------------------------
 # output colors (hex format: #RRGGBB)

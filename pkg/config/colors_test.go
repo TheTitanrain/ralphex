@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -326,6 +327,9 @@ func TestColorConfig_mergeFrom(t *testing.T) {
 }
 
 func TestColorLoader_parseColorsFromFile_PermissionDenied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permissions are not enforced on windows")
+	}
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config")
 	require.NoError(t, os.WriteFile(configPath, []byte("color_task = #ff0000"), 0o600))

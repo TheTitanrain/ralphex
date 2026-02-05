@@ -252,6 +252,9 @@ func loadConfigFromDirs(globalDir, localDir string) (*Config, error) {
 // if os.UserHomeDir() fails, falls back to ./.config/ralphex/ silently -
 // this allows the tool to work even in unusual environments.
 func DefaultConfigDir() string {
+	if override := os.Getenv("RALPHEX_CONFIG_DIR"); override != "" {
+		return override
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return filepath.Join(".", ".config", "ralphex")

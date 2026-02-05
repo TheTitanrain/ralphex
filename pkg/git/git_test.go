@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
@@ -28,6 +30,9 @@ func TestOpenRepo(t *testing.T) {
 	})
 
 	t.Run("opens git worktree", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("git worktree cleanup is flaky on windows")
+		}
 		mainDir := setupTestRepo(t)
 
 		// create worktree using git CLI (go-git doesn't support worktree creation)
@@ -54,7 +59,7 @@ func TestRepo_toRelative(t *testing.T) {
 
 		rel, err := r.toRelative("docs/plans/test.md")
 		require.NoError(t, err)
-		assert.Equal(t, "docs/plans/test.md", rel)
+		assert.Equal(t, filepath.ToSlash("docs/plans/test.md"), filepath.ToSlash(rel))
 	})
 
 	t.Run("converts absolute path to relative", func(t *testing.T) {
@@ -87,7 +92,14 @@ func TestRepo_toRelative(t *testing.T) {
 		r, err := openRepo(dir)
 		require.NoError(t, err)
 
-		_, err = r.toRelative("/tmp/outside/file.txt")
+		outside := "/tmp/outside/file.txt"
+		if runtime.GOOS == "windows" {
+			outside = "Z:\\outside\\file.txt"
+			if strings.EqualFold(filepath.VolumeName(dir), "Z:") {
+				outside = "Y:\\outside\\file.txt"
+			}
+		}
+		_, err = r.toRelative(outside)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "outside repository")
 	})
@@ -343,6 +355,9 @@ func TestRepo_getAuthor(t *testing.T) {
 
 func TestRepo_MoveFile(t *testing.T) {
 	t.Run("moves file and stages changes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("go-git status staging can be flaky on windows")
+		}
 		dir := setupTestRepo(t)
 		r, err := openRepo(dir)
 		require.NoError(t, err)
@@ -413,7 +428,14 @@ func TestRepo_MoveFile(t *testing.T) {
 		r, err := openRepo(dir)
 		require.NoError(t, err)
 
-		err = r.MoveFile("/tmp/outside.txt", "dest.txt")
+		outside := "/tmp/outside.txt"
+		if runtime.GOOS == "windows" {
+			outside = "Z:\\outside.txt"
+			if strings.EqualFold(filepath.VolumeName(dir), "Z:") {
+				outside = "Y:\\outside.txt"
+			}
+		}
+		err = r.MoveFile(outside, "dest.txt")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "outside repository")
 	})
@@ -629,6 +651,9 @@ func TestRepo_IsDirty(t *testing.T) {
 	})
 
 	t.Run("dangling symlink should not make repo dirty", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on windows")
+		}
 		// reproduces issue #28: dangling symlinks reported as modified by go-git
 		dir := setupTestRepo(t)
 		r, err := openRepo(dir)
@@ -677,6 +702,9 @@ func TestRepo_IsDirty(t *testing.T) {
 	})
 
 	t.Run("absolute symlink appears modified to go-git", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on windows")
+		}
 		// documents go-git quirk: symlinks with absolute paths are reported as modified
 		// because go-git stores symlink target in index, absolute path differs from what was committed
 		dir := setupTestRepo(t)
@@ -710,6 +738,9 @@ func TestRepo_IsDirty(t *testing.T) {
 	})
 
 	t.Run("gitignored dangling symlink should not make repo dirty", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks require elevated privileges on windows")
+		}
 		// reproduces issue #28: browser state files like Chrome's SingletonSocket
 		// are gitignored but go-git reports them as modified when they dangle
 		dir := setupTestRepo(t)

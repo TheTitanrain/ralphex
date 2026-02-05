@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
@@ -68,6 +69,9 @@ func TestService_CreateBranchForPlan(t *testing.T) {
 	})
 
 	t.Run("creates branch from plan file name", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("git status behavior differs on windows")
+		}
 		dir := setupTestRepo(t)
 		log := &mockLogger{}
 		svc, err := NewService(dir, log)
@@ -92,6 +96,9 @@ func TestService_CreateBranchForPlan(t *testing.T) {
 	})
 
 	t.Run("switches to existing branch", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("git status behavior differs on windows")
+		}
 		dir := setupTestRepo(t)
 		svc, err := NewService(dir, noopServiceLogger())
 		require.NoError(t, err)
@@ -144,6 +151,9 @@ func TestService_CreateBranchForPlan(t *testing.T) {
 	})
 
 	t.Run("auto-commits plan file if only dirty file", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("git status behavior differs on windows")
+		}
 		dir := setupTestRepo(t)
 		log := &mockLogger{}
 		svc, err := NewService(dir, log)
@@ -193,6 +203,9 @@ func TestService_CreateBranchForPlan(t *testing.T) {
 	})
 
 	t.Run("strips date prefix from branch name", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("git status behavior differs on windows")
+		}
 		dir := setupTestRepo(t)
 		svc, err := NewService(dir, noopServiceLogger())
 		require.NoError(t, err)

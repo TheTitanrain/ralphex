@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,7 +39,7 @@ func TestValuesLoader_Load_EmbeddedOnly(t *testing.T) {
 	assert.True(t, values.TaskRetryCountSet)
 	assert.Equal(t, "docs/plans", values.PlansDir)
 	assert.Equal(t, []string{"You've hit your limit", "API Error:"}, values.ClaudeErrorPatterns)
-	assert.Equal(t, []string{"Rate limit", "quota exceeded"}, values.CodexErrorPatterns)
+	assert.Equal(t, []string{"Rate limit", "quota exceeded", "usage_limit_reached", "Too Many Requests"}, values.CodexErrorPatterns)
 }
 
 func TestValuesLoader_Load_GlobalOnly(t *testing.T) {
@@ -481,6 +482,9 @@ plans_dir = custom/plans
 }
 
 func TestValuesLoader_parseValuesFromFile_PermissionDenied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permissions are not enforced on windows")
+	}
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config")
 	require.NoError(t, os.WriteFile(configPath, []byte("claude_command = test"), 0o600))

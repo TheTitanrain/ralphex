@@ -453,9 +453,11 @@ func (r *repo) HasChangesOtherThan(filePath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	relPath = filepath.ToSlash(relPath)
 
 	for path, s := range status {
-		if path == relPath {
+		pathSlash := filepath.ToSlash(path)
+		if pathSlash == relPath {
 			continue // skip the target file
 		}
 		if !r.fileHasChanges(s) {
@@ -464,6 +466,10 @@ func (r *repo) HasChangesOtherThan(filePath string) (bool, error) {
 		// for untracked files, check if they're gitignored
 		// note: go-git sets both Staging and Worktree to Untracked for untracked files
 		if s.Worktree == git.Untracked {
+			// go-git can report parent directories as untracked on some platforms; ignore those
+			if strings.HasPrefix(relPath, pathSlash+"/") {
+				continue
+			}
 			ignored, err := r.IsIgnored(path)
 			if err != nil {
 				return false, fmt.Errorf("check ignored: %w", err)
@@ -495,9 +501,25 @@ func (r *repo) FileHasChanges(filePath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	relPath = filepath.ToSlash(relPath)
 
 	if s, ok := status[relPath]; ok {
 		return r.fileHasChanges(s), nil
+	}
+	if s, ok := status[filepath.FromSlash(relPath)]; ok {
+		return r.fileHasChanges(s), nil
+	}
+	// go-git may report an untracked parent directory instead of the file itself
+	if _, err := os.Stat(filepath.Join(r.path, filepath.FromSlash(relPath))); err == nil {
+		for path, s := range status {
+			if s.Worktree != git.Untracked {
+				continue
+			}
+			pathSlash := filepath.ToSlash(path)
+			if strings.HasPrefix(relPath, pathSlash+"/") {
+				return true, nil
+			}
+		}
 	}
 
 	return false, nil
@@ -513,7 +535,7 @@ func (r *repo) normalizeToRelative(filePath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("get relative path: %w", err)
 	}
-	return relPath, nil
+	return filepath.ToSlash(relPath), nil
 }
 
 // fileHasChanges checks if a file status indicates uncommitted changes.
